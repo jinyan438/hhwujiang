@@ -1,0 +1,32 @@
+#hhwj-update {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	width: min(23rem, 86vw);
+	padding: 1.5rem;
+	box-sizing: border-box;
+	border: 1px solid #b49763;
+	border-radius: 10px;
+	color: #fff4db;
+	background: #29241f;
+	text-align: center;
+	font: 16px/1.55 system-ui, sans-serif;
+	text-shadow: none;
+	box-shadow: 0 12px 50px #0009;
+}
+#hhwj-update::backdrop { background: #09070699; }
+#hhwj-update h2 { margin: 0; font-size: 22px; color: #fad999; }
+#hhwj-update p { white-space: pre-line; overflow-wrap: anywhere; margin: 1rem 0; }
+#hhwj-update progress { width: 100%; accent-color: #efc275; }
+#hhwj-update footer { display: flex; gap: 12px; justify-content: center; margin-top: 1.1rem; }
+#hhwj-update button {
+	padding: 0.4em 1.3em;
+	border: 1px solid #bc995c;
+	border-radius: 6px;
+	background: #604528;
+	cursor: pointer;
+	color: inherit;
+	font: inherit;
+}
+#hhwj-update button:enabled:hover { background: #805a30; }
+#hhwj-update button:disabled { opacity: 0.55; cursor: wait; }
