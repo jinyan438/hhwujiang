@@ -8,7 +8,7 @@ game.import("extension",function(lib,game,ui,get,ai,_status){return {name:"hh_�
             "h_madai":["male","shu",4,["h_qianxi","mashu"],[]],
             "h_caozhang":["male","wei",4,["h_jiangchi"],[]],
             "h_wangyi":["female","wei",3,["h_miji","h_zhenlie"],[]],
-            "h_bulianshi":["female","wu",3,["h_anxu","h_zhuiyi"],[]],
+            "h_bulianshi":["female","wu",3,["holanxu","holzhuiyi"],[]],
             "h_chengpu":["male","wu",4,["h_lihuo","h_chunlao"],[]],
             "h_liubiao":["male","qun",3,["h_zishou","h_zongshi"],[]],
             "h_liaohua":["male","shu",4,["h_fuli","h_dangxian"],[]],
@@ -367,118 +367,8 @@ game.import("extension",function(lib,game,ui,get,ai,_status){return {name:"hh_�
                     game.delay(2);
                 },
             },
-            "h_zhuiyi":{
-                audio:"ext:hh_将2:2",
-                trigger:{
-                    player:"die",
-                },
-                direct:true,
-                skillAnimation:true,
-                animationColor:"wood",
-                forceDie:true,
-                content:function(){
-                    "step 0"
-                    player.chooseTarget(get.prompt2('h_zhuiyi'),function(card,player,target){
-                        return player!=target&&_status.event.sourcex!=target;
-                    }).set('forceDie',true).set('ai',function(target){
-                        var num=get.attitude(_status.event.player,target);
-                        if(num>0){
-                            if(target.hp==1){
-                                num+=2;
-                            }
-                            if(target.hp<target.maxHp){
-                                num+=2;
-                            }
-                        }
-                        return num;
-                    }).set('sourcex',trigger.source);
-                    "step 1"
-                    if(result.bool){
-                        var target=result.targets[0];
-                        player.logSkill('h_zhuiyi',target);
-                        player.line(target,'green');
-                        target.recover();
-                        target.draw(3);
-                    }
-                },
-                ai:{
-                    expose:0.5,
-                },
-            },
-            "h_anxu":{
-                enable:"phaseUse",
-                usable:1,
-                multitarget:true,
-                audio:"ext:hh_将2:2",
-                filterTarget:function(card,player,target){
-                    if(player==target) return false;
-                    var num=target.countCards('h');
-                    if(ui.selected.targets.length){
-                        return num<ui.selected.targets[0].countCards('h');
-                    }
-                    var players=game.filterPlayer();
-                    for(var i=0;i<players.length;i++){
-                        if(num>players[i].countCards('h')) return true;
-                    }
-                    return false;
-                },
-                selectTarget:2,
-                content:function(){
-                    'step 0'
-                    var gainner,giver;
-                    if(targets[0].countCards('h')<targets[1].countCards('h')){
-                        gainner=targets[0];
-                        giver=targets[1];
-                    }
-                    else{
-                        gainner=targets[1];
-                        giver=targets[0];
-                    }
-                    gainner.gainPlayerCard(giver,true,'h','visibleMove');
-                    event.gainner=gainner;
-                    event.giver=giver;
-                    'step 1'
-                    if(result.cards){
-                        event.bool=false;
-                        var card=result.cards[0];
-                        if(get.suit(card)!='spade') event.bool=true;
-                    }
-                    'step 2'
-                    if(event.bool){
-                    var card=result.cards[0];
-                    event.gainner.gain(card,event.giver,'giveAuto');
-                                        player.draw();
-}
-                    'step 3'
-                    if(event.gainner.countCards('h')==event.giver.countCards('h')){
-                        player.recover();
-                    }
-                },
-                ai:{
-                    order:10.5,
-                    threaten:1.6,
-                    result:{
-                        target:function(player,target){
-                            var num=target.countCards('h');
-                            var att=get.attitude(player,target);
-                            if(ui.selected.targets.length==0){
-                                if(att>0) return -1;
-                                var players=game.filterPlayer();
-                                for(var i=0;i<players.length;i++){
-                                    var num2=players[i].countCards('h');
-                                    var att2=get.attitude(player,players[i]);
-                                    if(att2>=0&&num2<num) return -1;
-                                }
-                                return 0;
-                            }
-                            else{
-                                return 1;
-                            }
-                        },
-                        player:0.1,
-                    },
-                },
-            },
+            
+            
             "h_lihuo":{
                 mod:{
                     aiOrder:function(player,card,num){
@@ -1453,7 +1343,122 @@ game.import("extension",function(lib,game,ui,get,ai,_status){return {name:"hh_�
             maixie_defend: true,
             threaten: 0.85,
         },
-    },
+            "holanxu":{
+		audio: 2,
+		enable: "phaseUse",
+		usable: 1,
+		filter(event, player) {
+			return game.countPlayer(current => get.info("holanxu").filterTarget(null, player, current)) > 1;
+		},
+		filterTarget(card, player, target) {
+			if (player == target) {
+				return target.hasGainableCards(player, "e");
+			}
+			return target.hasGainableCards(player, "he");
+		},
+		selectTarget: 2,
+		multiline: true,
+		multitarget: true,
+		async content(event, trigger, player) {
+			const { targets } = event;
+			for (const target of targets.sortBySeat()) {
+				await player.gainPlayerCard({ target, position: player == target ? "e" : "he", forced: true });
+			}
+			if (targets[0].countCards("h") === targets[1].countCards("h")) {
+				return;
+			}
+			const target = targets[0].countCards("h") > targets[1].countCards("h") ? targets[1] : targets[0];
+			if (player.hasCards("he") && target?.isIn()) {
+				const result = await player
+					.chooseCard({
+						prompt: `安恤：展示一张牌并将其交给${get.translation(target)}`,
+						position: "he",
+						forced: true,
+						ai(card) {
+							const { player, target } = get.event();
+							if (get.attitude(player, target) > 0) {
+								return get.value(card) * (get.suit(card) !== "spade" ? 2 : 1);
+							}
+							return -get.value(card);
+						},
+					})
+					.set("target", target)
+					.forResult();
+				if (result?.bool && result.cards?.length) {
+					const card = result.cards[0];
+					await player.showCards(card, `${get.translation(player)}发动了【${get.translation(event.name)}】`);
+					if (player != target) {
+						await player.give(card, target);
+					}
+					if (get.suit(card) != "spade") {
+						await player.draw({ num: 1 });
+					}
+				}
+			}
+		},
+		ai: {
+			order: 5,
+			result: {
+				player: 1,
+				target(player, target) {
+					var num = target.countCards("h");
+					var att = get.attitude(player, target);
+					if (ui.selected.targets.length == 0) {
+						if (att > 0) {
+							return -1;
+						}
+						var players = game.filterPlayer();
+						for (var i = 0; i < players.length; i++) {
+							var num2 = players[i].countCards("h");
+							var att2 = get.attitude(player, players[i]);
+							if (att2 >= 0 && num2 < num) {
+								return -1;
+							}
+						}
+						return 0;
+					} else {
+						return 1;
+					}
+				},
+			},
+		},
+	},
+            "holzhuiyi":{
+		audio: 2,
+		forceDie: true,
+		skillAnimation: true,
+		animationColor: "wood",
+		trigger: { player: ["phaseJieshuBegin", "die"] },
+		filter(event, player, name) {
+			if (name !== "die" && player.isDead()) {
+				return false;
+			}
+			return !player.getStorage("holzhuiyi").includes(name) && game.hasPlayer(current => current !== player);
+		},
+		async cost(event, trigger, player) {
+			event.result = await player
+				.chooseTarget({
+					prompt: get.prompt2(event.skill),
+					filterTarget: lib.filter.notMe,
+					ai(target) {
+						const player = get.player();
+						if (get.attitude(player, target) <= 0) {
+							return 0;
+						}
+						const draw = target.hasSkillTag("nogain") ? 0 : get.effect(target, { name: "draw" }, player, player);
+						return 3 * draw + get.recoverEffect(target, player, player);
+					},
+				})
+				.forResult();
+		},
+		async content(event, trigger, player) {
+			player.markAuto(event.name, event.triggername);
+			const target = event.targets[0];
+			await target.draw({ num: 3 });
+			await target.recover();
+		},
+	},
+        },
         translate:{
             "h_qianxi":"潜袭",
             "h_qianxi2":"潜袭",
@@ -1467,10 +1472,6 @@ game.import("extension",function(lib,game,ui,get,ai,_status){return {name:"hh_�
             "h_zhenlie_info":"当你成为其他角色使用【杀】或普通锦囊牌的目标后，你可以失去一点体力并令此牌对你无效，然后弃置对方一张牌；在你的判定牌生效前，你可以亮出牌堆顶的一张牌代替之",
             "h_miji":"秘计",
             "h_miji_info":"结束阶段，若你已受伤，则可以摸X张牌，然后可以将等量的牌交给一名其他角色（X为你已损失的体力值）。",
-            "h_anxu":"安恤",
-            "h_anxu_info":"出牌阶段限一次，你可以选择两名手牌数不同的其他角色，令其中手牌少的角色获得手牌多的角色的一张手牌并展示之，然后若此牌不为黑桃，则你摸一张牌，若这两名角色手牌数相等，你回复1点体力。",
-            "h_zhuiyi":"追忆",
-            "h_zhuiyi_info":"当你死亡时，你可以令一名其他角色（杀死你的角色除外）摸三张牌，然后其回复1点体力。",
             "h_lihuo":"疠火",
             "h_lihuo2":"疠火",
             "h_lihuo3":"疠火",
@@ -1503,13 +1504,25 @@ game.import("extension",function(lib,game,ui,get,ai,_status){return {name:"hh_�
             "h_fuhun":"父魂",
             "h_fuhun2":"父魂",
             "h_fuhun_info":"你可以将两张手牌当做【杀】使用或打出；出牌阶段，若你以此法使用的【杀】造成了伤害，你获得技能〖武圣〗和〖咆哮〗直到回合结束。",
-    h_zhiyu: "智愚",
-    h_zhiyu_info: "当你受到伤害后，你可以摸一张牌，然后展示所有手牌，令伤害来源弃置一张手牌。若你展示的牌颜色均相同则直到下回合结束且获得来源弃置的牌。",
+            h_zhiyu: "智愚",
+            h_zhiyu_info: "当你受到伤害后，你可以摸一张牌，然后展示所有手牌，令伤害来源弃置一张手牌。若你展示的牌颜色均相同则直到下回合结束且获得来源弃置的牌。",
             "hqice":"奇策",
             "hqice_backup":"奇策",
             "hqice_info":"出牌阶段限一次，你可以将所有的手牌（至少一张）当做任意一张普通锦囊牌使用。",
-                hbaichu: "百出",
-    hbaichu_info: "锁定技，当你使用一张牌结算完毕后，若你：未记录过此牌的花色和类型组合，则你记录此组合并记录一个普通锦囊牌名，否则你于本轮获得技能〖奇策〗；已记录此牌牌名，你回复1点体力或摸一张牌。",
+            hbaichu: "百出",
+            hbaichu_info: "锁定技，当你使用一张牌结算完毕后，若你：未记录过此牌的花色和类型组合，则你记录此组合并记录一个普通锦囊牌名，否则你于本轮获得技能〖奇策〗；已记录此牌牌名，你回复1点体力或摸一张牌。",
+            holanxu: "安恤",
+            holanxu_info: "出牌阶段限一次，你可以获得两名角色各一张牌。然后你展示一张牌并交给其中手牌较少的角色，若不为黑桃，你摸一张牌。",
+            holzhuiyi: "追忆",
+            holzhuiyi_info: "结束阶段和你死亡时本局各限一次，你可令一名其他角色摸三张牌并回复1点体力。",
+            "#holanxu1": "施仁以济恤，清心而安神。",
+            "#holanxu2": "写心之舒悦，展容之解颐。",
+            "#holzhuiyi1": "夜阑听呓语，凉风慰相思。",
+            "#holzhuiyi2": "朱颜随流水，一忆一段愁。",
+            "#ext:hh_将2/holanxu1":"施仁以济恤，清心而安神。",
+            "#ext:hh_将2/holanxu2":"写心之舒悦，展容之解颐。",
+            "#ext:hh_将2/holzhuiyi1":"夜阑听呓语，凉风慰相思。",
+            "#ext:hh_将2/holzhuiyi2":"朱颜随流水，一忆一段愁。",
         },
     },
     intro:"",
@@ -1517,4 +1530,4 @@ game.import("extension",function(lib,game,ui,get,ai,_status){return {name:"hh_�
     diskURL:"",
     forumURL:"",
     version:"1.0",
-},files:{"character":["h_guanxingzhangbao.jpg","h_wangyi.jpg","h_liaohua.jpg","h_zhonghui.jpg","h_bulianshi.jpg","h_chengpu.jpg","h_madai.jpg","h_liubiao.jpg","h_handang.jpg","h_caozhang.jpg","h_xunyou.jpg"],"card":[],"skill":[]}}})
+},files:{"character":["h_guanxingzhangbao.jpg","h_wangyi.jpg","h_liaohua.jpg","h_zhonghui.jpg","h_bulianshi.jpg","h_chengpu.jpg","h_madai.jpg","h_liubiao.jpg","h_handang.jpg","h_caozhang.jpg","h_xunyou.jpg"],"card":[],"skill":["holanxu1.mp3","holanxu2.mp3","holzhuiyi1.mp3","holzhuiyi2.mp3"]}}})
