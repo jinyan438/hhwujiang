@@ -9,9 +9,8 @@ const sha = /^[0-9a-f]{40}$/;
 export const sizeLimit = 10 * 1024 * 1024;
 
 export function checkSize(size, path) {
-	if (!Number.isSafeInteger(size) || size < 0 || size >= sizeLimit) {
-		throw new Error('文件大小异常或达到 10 MiB，已停止更新：' + path);
-	}
+	if (!Number.isSafeInteger(size) || size < 0) throw new Error('无法识别文件大小：' + path);
+	if (size >= sizeLimit) throw new Error('文件达到 10 MiB，已停止更新：' + path);
 }
 
 export function managed(path) {
@@ -34,14 +33,14 @@ export async function blobId(bytes) {
 	return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function request(fetcher, url, signal, read) {
+async function request(fetcher, url, signal, read, headers) {
 	const controller = new AbortController();
 	const abort = () => controller.abort();
 	if (signal?.aborted) throw new Error('已取消更新。');
 	signal?.addEventListener('abort', abort, { once: true });
 	const timer = setTimeout(abort, 45000);
 	try {
-		const response = await fetcher(url, { signal: controller.signal, cache: 'no-store' });
+		const response = await fetcher(url, { signal: controller.signal, cache: 'no-store', headers });
 		if (!response.ok) {
 			if ([403, 429].includes(response.status)) throw new Error('GitHub 请求受限，请稍后重试。');
 			throw new Error('GitHub 返回 HTTP ' + response.status);
@@ -81,23 +80,54 @@ export async function latest(fetcher = fetch, signal) {
 	return { commit, files };
 }
 
+// Content-Length 可能重复、缺失或表示压缩后的长度。以同一提交的文件清单为准。
+async function readFileBytes(response, size) {
+	const mismatch = actual => new Error('文件长度不符，预期 ' + size + ' 字节，收到 ' + actual + ' 字节');
+	const reader = response.body?.getReader?.();
+	if (!reader) {
+		const file = await response.blob();
+		if (file.size !== size) throw mismatch(file.size);
+		return new Uint8Array(await file.arrayBuffer());
+	}
+	const data = new Uint8Array(size);
+	let offset = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value.byteLength > size - offset) {
+				await reader.cancel().catch(() => {});
+				throw new Error('下载内容超过预期的 ' + size + ' 字节');
+			}
+			data.set(value, offset);
+			offset += value.byteLength;
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	if (offset !== size) throw mismatch(offset);
+	return data;
+}
+
 export async function download(remote, path, fetcher, signal) {
 	const { id, size } = remote.files.get(path);
+	checkSize(size, path);
 	const suffix = remote.commit + '/' + path.split('/').map(encodeURIComponent).join('/');
-	const sources = ['https://raw.githubusercontent.com/' + repo + '/', 'https://cdn.jsdelivr.net/gh/' + repo + '@'];
-	let reason;
-	for (const source of sources) {
+	const sources = [
+		['GitHub', 'https://raw.githubusercontent.com/' + repo + '/' + suffix],
+		['jsDelivr', 'https://cdn.jsdelivr.net/gh/' + repo + '@' + suffix],
+		['GitHub API', api + '/git/blobs/' + id, { Accept: 'application/vnd.github.raw+json' }],
+	];
+	const reasons = [];
+	for (const [name, url, headers] of sources) {
 		try {
-			const data = await request(fetcher, source + suffix, signal, async response => {
-				checkSize(Number(response.headers.get('content-length')), path);
-				return new Uint8Array(await response.arrayBuffer());
-			});
+			const data = await request(fetcher, url, signal, response => readFileBytes(response, size), headers);
 			if (data.length !== size || await blobId(data) !== id) throw new Error('文件校验失败');
 			return data;
 		} catch (error) {
 			if (signal?.aborted) throw error;
-			reason = error.message;
+			reasons.push(name + '：' + error.message);
 		}
 	}
-	throw new Error('下载失败：' + path + '（' + reason + '）');
+	throw new Error('下载失败：' + path + '\n' + reasons.join('\n'));
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { packs, managed, latest, blobId, sizeLimit } from '../remote.js';
+import { packs, managed, latest, download, blobId, sizeLimit } from '../remote.js';
 import { createFiles, state, journal, pending, cache } from '../files.js';
 import { recover, update, registerPacks } from '../update.js';
 
@@ -27,7 +27,7 @@ function storage() {
 }
 
 function server({ change = () => {}, get = () => new Response(blob) } = {}) {
-	return async url => {
+	return async (url, options) => {
 		assert.ok(url.includes('jinyan438/hhwujiang'));
 		if (url.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: commit } });
 		if (url.endsWith('/git/trees/' + commit + '?recursive=1')) {
@@ -36,6 +36,7 @@ function server({ change = () => {}, get = () => new Response(blob) } = {}) {
 			change(body);
 			return Response.json(body);
 		}
+		if (url.endsWith('/git/blobs/' + id)) return get(null, url, options);
 		assert.ok(url.includes(commit + '/'));
 		return get(decodeURIComponent(url.split(commit + '/')[1]), url);
 	};
@@ -50,6 +51,57 @@ test('范围明确，忽略其他扩展和仓库文件', async () => {
 	}
 	const remote = await latest(server({ change: body => body.tree.push({ path: 'HH优化/extension.js' }, { path: 'hh武将/extension.js' }) }));
 	assert.equal(remote.files.size, 22);
+});
+
+test('手机端下载按清单核对实际字节，兼容重复、未知和失真的长度头', async () => {
+	const path = 'hh_阴/hfenchao1.mp3';
+	const data = new Uint8Array(81386).fill(123);
+	const remote = { commit, files: new Map([[path, { id: await blobId(data), size: data.length }]]) };
+	for (const length of ['81386, 81386', '-1', 'unknown', '10485760', '100', null]) {
+		let calls = 0;
+		const bytes = await download(remote, path, async () => {
+			calls++;
+			return new Response(data, { headers: length ? { 'content-length': length } : {} });
+		});
+		assert.deepEqual(bytes, data);
+		assert.equal(calls, 1);
+	}
+});
+
+test('超出预期立即取消读取，短包及同长度损坏的数据都不能安装', async () => {
+	const remote = await latest(server());
+	let cancelled = 0;
+	const oversized = () => new Response(new ReadableStream({
+		start(controller) {
+			controller.enqueue(blob);
+			controller.enqueue(Uint8Array.of(1));
+			controller.enqueue(Uint8Array.of(2));
+			controller.close();
+		},
+		cancel() { cancelled++; },
+	}));
+	await assert.rejects(download(remote, entry, oversized), /超过预期/);
+	assert.equal(cancelled, 3);
+	await assert.rejects(download(remote, entry, async () => new Response(blob.slice(1))), /长度不符/);
+	await assert.rejects(download(remote, entry, async () => new Response(older)), /校验失败/);
+	remote.files.get(entry).size = sizeLimit;
+	await assert.rejects(download(remote, entry, () => assert.fail('不应发送请求')), /10 MiB/);
+});
+
+test('两个下载地址都失败时按相同的 Git 对象取回，兼容没有流接口的响应', async () => {
+	const fs = storage();
+	fs.data.set(entry, older);
+	const urls = [];
+	const fetcher = server({ get(path, url, options) {
+		urls.push(url);
+		if (path) return new Response(null, { status: 503 });
+		assert.equal(options.headers.Accept, 'application/vnd.github.raw+json');
+		return { ok: true, blob: async () => new Blob([blob]) };
+	} });
+	assert.deepEqual(await update(fs, { fetcher }), { packs: 1, count: 1 });
+	assert.equal(urls.length, 3);
+	assert.equal(urls[2], 'https://api.github.com/repos/jinyan438/hhwujiang/git/blobs/' + id);
+	assert.deepEqual(fs.data.get(entry), blob);
 });
 
 test('拒绝不完整清单、目录穿越、链接、大小写冲突和达到 10 MiB 的文件', async () => {
