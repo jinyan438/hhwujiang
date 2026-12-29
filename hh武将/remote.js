@@ -4,6 +4,16 @@ export const packs = Object.freeze([
 ]);
 
 const repo = 'jinyan438/hhwujiang';
+export const selfFiles = Object.freeze(['info.json', 'extension.js', 'files.js', 'remote.js', 'update.js', 'ui.js', 'update.css']
+	.map(name => 'hh武将/' + name));
+export const mobileScript = 'hh武将/mobile.js';
+
+export function selectedPacks(pack) {
+	if (pack === undefined) return packs;
+	if (!packs.includes(pack)) throw new Error('未知武将包。');
+	return [pack];
+}
+
 const api = 'https://api.github.com/repos/' + repo;
 const sha = /^[0-9a-f]{40}$/;
 export const sizeLimit = 10 * 1024 * 1024;
@@ -56,26 +66,58 @@ async function request(fetcher, url, signal, read, headers) {
 	}
 }
 
-export async function latest(fetcher = fetch, signal) {
+// 单包和自身更新只请求目标目录的文件清单，不遍历其他武将包。
+async function snapshot(fetcher, signal, folder) {
 	const json = url => request(fetcher, api + url, signal, response => response.json());
-	const commit = (await json('/git/ref/heads/main')).object?.sha;
+	const commit = (await json('/git/ref/heads/main?t=' + Date.now())).object?.sha;
 	if (!sha.test(commit)) throw new Error('无法识别 main 分支的提交。');
-	const tree = await json('/git/trees/' + commit + '?recursive=1');
-	if (tree.truncated !== false || !Array.isArray(tree.tree)) throw new Error('远程文件清单不完整。');
+	async function tree(id, recursive) {
+		const data = await json('/git/trees/' + id + (recursive ? '?recursive=1' : ''));
+		if (data.truncated !== false || !Array.isArray(data.tree)) throw new Error('远程文件清单不完整。');
+		return data.tree;
+	}
+	if (!folder) return { commit, items: await tree(commit, true) };
+	const dir = (await tree(commit, false)).find(item => item.path === folder);
+	if (dir?.type !== 'tree' || !sha.test(dir.sha)) throw new Error('找不到远程目录：' + folder);
+	const entries = await tree(dir.sha, folder !== 'hh武将');
+	return { commit, items: entries.map(item => ({ ...item, path: folder + '/' + item.path })) };
+}
+
+function fileInfo(item) {
+	if (item.type !== 'blob' || !['100644', '100755'].includes(item.mode) || !sha.test(item.sha)) {
+		throw new Error('不支持的仓库文件：' + item.path);
+	}
+	checkSize(item.size, item.path);
+	return { id: item.sha, size: item.size };
+}
+
+export async function latest(fetcher = fetch, signal, pack) {
+	const selected = selectedPacks(pack);
+	const { commit, items } = await snapshot(fetcher, signal, pack);
 	const files = new Map();
 	const seen = new Set();
-	for (const item of tree.tree) {
-		if (item.type === 'tree' || !packs.includes(item.path?.split('/')[0])) continue;
-		if (!managed(item.path) || item.type !== 'blob' || !['100644', '100755'].includes(item.mode) ||
-			!sha.test(item.sha) || seen.has(item.path.toLowerCase())) {
+	for (const item of items) {
+		if (item.type === 'tree' || !selected.includes(item.path?.split('/')[0])) continue;
+		if (!managed(item.path) || seen.has(item.path.toLowerCase())) {
 			throw new Error('不支持的仓库文件：' + item.path);
 		}
-		checkSize(item.size, item.path);
 		seen.add(item.path.toLowerCase());
-		files.set(item.path, { id: item.sha, size: item.size });
+		files.set(item.path, fileInfo(item));
 	}
-	for (const name of packs) {
+	for (const name of selected) {
 		if (!files.get(name + '/extension.js')?.size) throw new Error('远程缺少扩展入口：' + name);
+	}
+	return { commit, files };
+}
+
+export async function latestSelf(fetcher = fetch, signal, mobile = false) {
+	const { commit, items } = await snapshot(fetcher, signal, 'hh武将');
+	const files = new Map();
+	for (const path of mobile ? ['hh武将/info.json', 'hh武将/extension.js'] : selfFiles) {
+		const source = mobile && path.endsWith('/extension.js') ? mobileScript : path;
+		const matches = items.filter(item => item.path === source);
+		if (matches.length !== 1 || !matches[0].size) throw new Error('更新器文件缺失或异常：' + source);
+		files.set(path, { ...fileInfo(matches[0]), source });
 	}
 	return { commit, files };
 }
@@ -110,9 +152,9 @@ async function readFileBytes(response, size) {
 }
 
 export async function download(remote, path, fetcher, signal) {
-	const { id, size } = remote.files.get(path);
+	const { id, size, source = path } = remote.files.get(path);
 	checkSize(size, path);
-	const suffix = remote.commit + '/' + path.split('/').map(encodeURIComponent).join('/');
+	const suffix = remote.commit + '/' + source.split('/').map(encodeURIComponent).join('/');
 	const sources = [
 		['GitHub', 'https://raw.githubusercontent.com/' + repo + '/' + suffix],
 		['jsDelivr', 'https://cdn.jsdelivr.net/gh/' + repo + '@' + suffix],

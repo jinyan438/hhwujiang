@@ -1,13 +1,15 @@
-import { checkSize, managed } from './remote.js';
+import { checkSize, managed, selfFiles } from './remote.js';
 
 export const state = 'hh武将/.installed.json';
 export const cache = 'hh武将/.update/';
 export const journal = cache + 'transaction.json';
 export const pending = cache + 'pending';
 
+const updatable = path => managed(path) || selfFiles.includes(path);
+
 function target(path) {
 	if (path !== state && path !== journal && path !== pending &&
-		!managed(path) && !(path.startsWith(cache + 'stage/') && managed(path.slice((cache + 'stage/').length))) &&
+		!updatable(path) && !(path.startsWith(cache + 'stage/') && updatable(path.slice((cache + 'stage/').length))) &&
 		!/^hh武将\/\.update\/backup\/\d+$/.test(path)) {
 		throw new Error('无效的更新路径：' + path);
 	}

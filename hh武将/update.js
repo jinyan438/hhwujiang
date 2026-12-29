@@ -1,4 +1,4 @@
-import { blobId, checkSize, download, latest, managed, packs } from './remote.js';
+import { blobId, checkSize, download, latest, latestSelf, managed, selectedPacks, selfFiles } from './remote.js';
 import { cache, state, journal, pending } from './files.js';
 
 const stage = path => cache + 'stage/' + path;
@@ -24,9 +24,12 @@ async function cleanup(fs) {
 export async function recover(fs) {
 	if (!await fs.exists(pending)) return false;
 	const entries = decode(await fs.read(journal));
-	if (!Array.isArray(entries) || entries.at(-1)?.path !== state) throw new Error('更新恢复记录损坏。');
+	if (!Array.isArray(entries) || !entries.length || new Set(entries.map(item => item?.path)).size !== entries.length) {
+		throw new Error('更新恢复记录损坏。');
+	}
+	const isSelf = entries.at(-1)?.path !== state;
 	for (const [i, { path, id }] of entries.entries()) {
-		if (path !== state && !managed(path)) throw new Error('无效的恢复路径：' + path);
+		if (isSelf ? !selfFiles.includes(path) : path !== state && !managed(path)) throw new Error('无效的恢复路径：' + path);
 		if (id !== null && await blobId(await fs.read(backup(i))) !== id) throw new Error('备份校验失败：' + path);
 	}
 	for (const [i, { path, id }] of entries.entries()) {
@@ -59,34 +62,54 @@ async function runBatch(items, signal, action) {
 	if (failure) throw failure;
 }
 
-async function plan(fs, remote, progress, signal) {
-	const previous = await fs.exists(state) ? decode(await fs.read(state)) : {};
+async function plan(fs, remote, progress, signal, pack, isSelf) {
+	const previous = !isSelf && await fs.exists(state) ? decode(await fs.read(state)) : {};
 	const changed = [], removed = [];
 	let done = 0;
 	await runBatch([...remote.files], signal, async ([path, { id }]) => {
 		// 首次运行比对已有武将包。以后复用已验证的素材记录，仍逐一检查缺失文件和脚本。
 		const exists = await fs.exists(path);
-		if (!exists || ((previous[path] !== id || path.endsWith('.js')) && await blobId(await fs.read(path)) !== id)) {
+		if (!exists || ((isSelf || previous[path] !== id || path.endsWith('.js')) && await blobId(await fs.read(path)) !== id)) {
 			changed.push(path);
 		}
 		progress('检查', ++done, remote.files.size, path);
 	});
 	const current = new Set([...remote.files.keys()].map(path => path.toLowerCase()));
+	const files = {};
+	let unchanged = true;
 	for (const [path, id] of Object.entries(previous)) {
 		checkCancel(signal);
-		if (!managed(path) || current.has(path.toLowerCase())) continue;
+		if (!managed(path)) continue;
+		if (pack && !path.startsWith(pack + '/')) {
+			files[path] = id;
+			continue;
+		}
+		if (!remote.files.has(path)) unchanged = false;
+		if (current.has(path.toLowerCase())) continue;
 		// 只清理上次安装且内容未被玩家改动的旧文件。
 		if (await fs.exists(path) && await blobId(await fs.read(path)) === id) removed.push(path);
 	}
-	const files = Object.fromEntries(Array.from(remote.files, ([path, item]) => [path, item.id]));
-	return { changed, removed, files, current: JSON.stringify(previous) === JSON.stringify(files) };
+	for (const [path, { id }] of remote.files) {
+		files[path] = id;
+		if (previous[path] !== id) unchanged = false;
+	}
+	return { changed, removed, files, current: isSelf || unchanged };
 }
 
-export async function update(fs, { fetcher = fetch, progress = () => {}, signal } = {}) {
+export async function update(fs, options = {}) {
+	selectedPacks(options.pack);
+	return install(fs, options, false);
+}
+
+export function updateSelf(fs, options = {}) {
+	return install(fs, options, true);
+}
+
+async function install(fs, { fetcher = fetch, progress = () => {}, signal, pack, mobile }, isSelf) {
 	await recover(fs);
 	progress('连接', 0, 0, '');
-	const remote = await latest(fetcher, signal);
-	const { changed, removed, files, current } = await plan(fs, remote, progress, signal);
+	const remote = isSelf ? await latestSelf(fetcher, signal, mobile) : await latest(fetcher, signal, pack);
+	const { changed, removed, files, current } = await plan(fs, remote, progress, signal, pack, isSelf);
 	checkCancel(signal);
 	const paths = [...changed, ...removed];
 	if (!paths.length && current) return { count: 0, packs: 0 };
@@ -100,10 +123,16 @@ export async function update(fs, { fetcher = fetch, progress = () => {}, signal 
 			progress('下载', ++done, changed.length, path);
 		});
 
+		if (isSelf) {
+			const infoPath = 'hh武将/info.json';
+			const info = decode(await fs.read(changed.includes(infoPath) ? stage(infoPath) : infoPath));
+			if (info.name !== 'hh武将' || !info.version) throw new Error('更新器版本信息无效。');
+		}
 		const entries = [];
-		for (const path of [...paths, state]) {
+		const targets = isSelf ? paths : [...paths, state];
+		for (const path of targets) {
 			checkCancel(signal);
-			progress('备份', entries.length, paths.length + 1, path);
+			progress('备份', entries.length, targets.length, path);
 			let id = null;
 			if (await fs.exists(path)) {
 				const bytes = await fs.read(path);
@@ -129,7 +158,7 @@ export async function update(fs, { fetcher = fetch, progress = () => {}, signal 
 			await fs.remove(path);
 			progress('安装', ++done, paths.length, path);
 		}
-		await checkedWrite(fs, state, encode(files));
+		if (!isSelf) await checkedWrite(fs, state, encode(files));
 		await fs.remove(pending);
 	} catch (error) {
 		try {
@@ -140,12 +169,12 @@ export async function update(fs, { fetcher = fetch, progress = () => {}, signal 
 		throw error;
 	}
 	await cleanup(fs);
-	return { count: paths.length, packs: new Set(paths.map(path => path.split('/')[0])).size };
+	return { count: paths.length, packs: isSelf ? 0 : new Set(paths.map(path => path.split('/')[0])).size };
 }
 
-export async function registerPacks(lib, game) {
+export async function registerPacks(lib, game, pack) {
 	const installed = lib.config.extensions;
-	const added = packs.filter(name => !installed.includes(name));
+	const added = selectedPacks(pack).filter(name => !installed.includes(name));
 	if (added.length) {
 		for (const name of added) {
 			const key = 'extension_' + name + '_enable';

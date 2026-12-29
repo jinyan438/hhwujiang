@@ -1,8 +1,8 @@
 {
 	"name": "hh武将",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"author": "jinyan438",
 	"diskURL": "https://github.com/jinyan438/hhwujiang",
-	"intro": "一键更新 22 个 hh 武将扩展，保留各包的启用设置。",
+	"intro": "可更新 hh武将 自身，或按单包、全部更新 22 个武将包，保留各包开关。",
 	"nopack": true
 }

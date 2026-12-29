@@ -3,6 +3,8 @@
 	inset: 0;
 	margin: auto;
 	width: min(23rem, 86vw);
+	max-height: 90vh;
+	overflow: auto;
 	padding: 1.5rem;
 	box-sizing: border-box;
 	border: 1px solid #b49763;
@@ -30,3 +32,25 @@
 }
 #hhwj-update button:enabled:hover { background: #805a30; }
 #hhwj-update button:disabled { opacity: 0.55; cursor: wait; }
+#hhwj-update [hidden] { display: none; }
+#hhwj-update:has(.hhwj-packs:not([hidden])) { width: min(40rem, 90vw); }
+#hhwj-update .hhwj-packs:not([hidden]) {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+	gap: 0.5rem;
+	margin-top: 1rem;
+	max-height: 55vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+#hhwj-update .hhwj-packs button {
+	padding: 0.5em 0.2em;
+	min-height: 2.6rem;
+	font-size: 1rem;
+	line-height: 1.2;
+}
+#hhwj-update button:focus-visible { outline: 2px solid #ffe0a1; outline-offset: -3px; }
+@media (max-height: 440px) {
+	#hhwj-update { padding: 0.75rem 1rem; }
+	#hhwj-update .hhwj-packs:not([hidden]), #hhwj-update footer { margin-top: 0.65rem; }
+}

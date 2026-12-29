@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { packs, managed, latest, download, blobId, sizeLimit } from '../remote.js';
+import { packs, managed, latest, download, blobId, sizeLimit, selfFiles, mobileScript } from '../remote.js';
 import { createFiles, state, journal, pending, cache } from '../files.js';
-import { recover, update, registerPacks } from '../update.js';
+import { recover, update, updateSelf, registerPacks } from '../update.js';
 
 const bytes = data => new TextEncoder().encode(data);
 const json = value => bytes(JSON.stringify(value));
@@ -29,7 +29,7 @@ function storage() {
 function server({ change = () => {}, get = () => new Response(blob) } = {}) {
 	return async (url, options) => {
 		assert.ok(url.includes('jinyan438/hhwujiang'));
-		if (url.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: commit } });
+		if (new URL(url).pathname.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: commit } });
 		if (url.endsWith('/git/trees/' + commit + '?recursive=1')) {
 			const tree = entries.map(([path]) => ({ path, size: blob.length, type: 'blob', mode: '100644', sha: id }));
 			const body = { tree, truncated: false };
@@ -216,4 +216,133 @@ test('保留原有开关，新导入的包默认关闭', async () => {
 	assert.equal(config.extension_hh_山_enable, true);
 	assert.equal(config.extension_hh_sp_enable, false);
 	assert.equal(config.extension_hh_星_enable, false);
+});
+
+// 单包和自身更新的测试服务拒绝全仓清单和其他目录的请求。
+async function folderServer(folder, contents, requests = []) {
+	const treeId = 'b'.repeat(40);
+	const tree = [];
+	for (const [path, data] of Object.entries(contents)) {
+		tree.push({ path, type: 'blob', mode: '100644', size: data.length, sha: await blobId(data) });
+	}
+	return async url => {
+		const path = decodeURIComponent(new URL(url).pathname);
+		if (path.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: commit } });
+		if (url.endsWith('/git/trees/' + commit)) {
+			return Response.json({ truncated: false, tree: [{ path: folder, type: 'tree', sha: treeId }] });
+		}
+		if (url.endsWith('/git/trees/' + treeId + (folder === 'hh武将' ? '' : '?recursive=1'))) {
+			return Response.json({ truncated: false, tree });
+		}
+		assert.ok(path.includes('/' + commit + '/' + folder + '/'), url);
+		const name = path.split('/' + folder + '/')[1];
+		requests.push(name);
+		assert.ok(Object.hasOwn(contents, name));
+		return new Response(contents[name]);
+	};
+}
+
+test('分包只检查、更新和注册指定包，保留其他包文件及其安装记录', async () => {
+	const fs = storage();
+	const obsolete = 'hh_山/old.jpg';
+	fs.data.set(entry, older);
+	fs.data.set(photo, older);
+	fs.data.set(obsolete, blob);
+	fs.data.set(state, json({ [photo]: id, [obsolete]: id }));
+	const checked = [];
+	const exists = fs.exists;
+	fs.exists = async path => { checked.push(path); return exists(path); };
+	const requests = [];
+	const options = { pack: 'hh_山', fetcher: await folderServer('hh_山', { 'extension.js': blob }, requests) };
+	assert.deepEqual(await update(fs, options), { count: 2, packs: 1 });
+	assert.deepEqual(fs.data.get(entry), blob);
+	assert.equal(fs.data.has(obsolete), false);
+	assert.deepEqual(fs.data.get(photo), older);
+	assert.deepEqual(JSON.parse(new TextDecoder().decode(fs.data.get(state))), { [photo]: id, [entry]: id });
+	assert.equal((await update(fs, options)).count, 0);
+	assert.deepEqual(requests, ['extension.js']);
+	assert.ok(checked.every(path => path.startsWith('hh武将/') || path.startsWith('hh_山/')));
+	const config = { extensions: ['hh_sp'], extension_hh_sp_enable: true };
+	const game = { promises: { saveConfig: (key, value) => config[key] = value } };
+	assert.equal(await registerPacks({ config }, game, 'hh_山'), 1);
+	assert.deepEqual(config, { extensions: ['hh_sp', 'hh_山'], extension_hh_sp_enable: true, extension_hh_山_enable: false });
+	await assert.rejects(update(fs, { pack: 'HH优化' }), /未知/);
+	await assert.rejects(update(fs, { pack: 'hh武将' }), /未知/);
+});
+
+const newInfo = json({ name: 'hh武将', version: '1.2.0' });
+const selfEntry = 'hh武将/extension.js';
+const selfInfo = 'hh武将/info.json';
+
+test('手机只取兼容脚本和版本信息，改动未升版本时仍可更新，重复检查不下载', async () => {
+	const fs = storage();
+	const prior = json({ [photo]: id });
+	fs.data.set(state, prior);
+	fs.data.set(selfEntry, older);
+	fs.data.set(selfInfo, newInfo);
+	const requests = [];
+	const fetcher = await folderServer('hh武将', {
+		'info.json': newInfo, 'mobile.js': blob, 'extension.js': older, 'tests/test.js': older, '.installed.json': older,
+	}, requests);
+	assert.deepEqual(await updateSelf(fs, { fetcher, mobile: true }), { count: 1, packs: 0 });
+	assert.deepEqual(fs.data.get(selfEntry), blob);
+	assert.deepEqual(fs.data.get(state), prior);
+	assert.equal(fs.data.has(mobileScript), false);
+	assert.equal((await updateSelf(fs, { fetcher, mobile: true })).count, 0);
+	assert.deepEqual(requests, ['mobile.js']);
+	assert.equal(fs.data.size, 25);
+});
+
+test('标准版自身更新只安装运行文件，入口最后写入，安装不创建武将包记录', async () => {
+	const fs = storage();
+	const files = Object.fromEntries(selfFiles.map(path => [path.split('/')[1], path === selfInfo ? newInfo : blob]));
+	const fetcher = await folderServer('hh武将', { ...files, 'mobile.js': older, 'tests/index.js': older });
+	const order = [];
+	const result = await updateSelf(fs, { fetcher, progress(phase, done, total, path) {
+		if (phase === '安装' && done) order.push(path);
+	} });
+	assert.equal(result.count, selfFiles.length);
+	assert.equal(order.at(-1), selfEntry);
+	assert.ok(selfFiles.every(path => fs.data.has(path)));
+	assert.equal(fs.data.has(state), false);
+	assert.equal(fs.data.has(mobileScript), false);
+	assert.equal(fs.data.size, 22 + selfFiles.length);
+});
+
+test('手机自身更新缺文件、版本错误、写入失败时均保留原版本', async () => {
+	for (const issue of ['missing', 'metadata', 'write']) {
+		const fs = storage();
+		fs.data.set(selfEntry, older);
+		fs.data.set(selfInfo, older);
+		const files = { 'info.json': issue === 'metadata' ? json({ name: '其他扩展', version: '1' }) : newInfo };
+		if (issue !== 'missing') files['mobile.js'] = blob;
+		const fetcher = await folderServer('hh武将', files);
+		const write = fs.write;
+		fs.write = async (path, data) => {
+			if (issue === 'write' && path === selfEntry && data.length === blob.length && data[0] === blob[0]) {
+				return write(path, bytes('truncated'));
+			}
+			return write(path, data);
+		};
+		await assert.rejects(updateSelf(fs, { fetcher, mobile: true }), /缺失|版本信息无效|写入校验失败/);
+		assert.deepEqual(fs.data.get(selfEntry), older);
+		assert.deepEqual(fs.data.get(selfInfo), older);
+		assert.equal(fs.data.size, 24);
+	}
+});
+
+test('自身更新中断后恢复，拒绝混入武将包路径或任意文件的记录', async () => {
+	const fs = storage();
+	fs.data.set(pending, json(true));
+	fs.data.set(selfEntry, blob);
+	fs.data.set(cache + 'backup/0', older);
+	const first = { path: selfEntry, id: await blobId(older) };
+	for (const path of [entry, 'hh武将/tests/test.js', 'hh武将/../HH优化/extension.js', state]) {
+		fs.data.set(journal, json([first, { path, id: null }]));
+		await assert.rejects(recover(fs), /无效/);
+		assert.deepEqual(fs.data.get(selfEntry), blob);
+	}
+	fs.data.set(journal, json([first]));
+	assert.equal(await recover(fs), true);
+	assert.deepEqual(fs.data.get(selfEntry), older);
 });
