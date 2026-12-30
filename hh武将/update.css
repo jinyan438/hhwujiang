@@ -21,7 +21,8 @@
 #hhwj-update p { white-space: pre-line; overflow-wrap: anywhere; margin: 1rem 0; }
 #hhwj-update progress { width: 100%; accent-color: #efc275; }
 #hhwj-update footer { display: flex; gap: 12px; justify-content: center; margin-top: 1.1rem; }
-#hhwj-update button {
+#hhwj-update button,
+.hhwj-inline button {
 	padding: 0.4em 1.3em;
 	border: 1px solid #bc995c;
 	border-radius: 6px;
@@ -30,27 +31,28 @@
 	color: inherit;
 	font: inherit;
 }
-#hhwj-update button:enabled:hover { background: #805a30; }
-#hhwj-update button:disabled { opacity: 0.55; cursor: wait; }
+#hhwj-update button:enabled:hover, .hhwj-inline button:enabled:hover { background: #805a30; }
+#hhwj-update button:disabled, .hhwj-inline button:disabled { opacity: 0.55; cursor: wait; }
 #hhwj-update [hidden] { display: none; }
-#hhwj-update:has(.hhwj-packs:not([hidden])) { width: min(40rem, 90vw); }
-#hhwj-update .hhwj-packs:not([hidden]) {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
-	gap: 0.5rem;
-	margin-top: 1rem;
-	max-height: 55vh;
-	overflow-y: auto;
-	overscroll-behavior: contain;
+.config > .hhwj-inline {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	vertical-align: middle;
+	gap: 0.5em;
+	margin-left: 0.8em;
+	max-width: calc(100% - 1em);
+	font-size: 0.9em;
+	color: #fad999;
 }
-#hhwj-update .hhwj-packs button {
-	padding: 0.5em 0.2em;
-	min-height: 2.6rem;
-	font-size: 1rem;
-	line-height: 1.2;
+.hhwj-inline [role="status"] {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+	min-width: 0;
 }
-#hhwj-update button:focus-visible { outline: 2px solid #ffe0a1; outline-offset: -3px; }
+.hhwj-inline button { padding: 0.1em 0.6em; margin-right: 0.35em; line-height: 1.45; }
+#hhwj-update button:focus-visible, .hhwj-inline button:focus-visible { outline: 2px solid #ffe0a1; outline-offset: -3px; }
 @media (max-height: 440px) {
 	#hhwj-update { padding: 0.75rem 1rem; }
-	#hhwj-update .hhwj-packs:not([hidden]), #hhwj-update footer { margin-top: 0.65rem; }
+	#hhwj-update footer { margin-top: 0.65rem; }
 }

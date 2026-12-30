@@ -479,13 +479,27 @@
         alert("hh武将自动恢复失败，请在扩展菜单中重试更新。\n" + describe(error));
       }
     }
-    const action = (name, mode) => ({
+    let running = false;
+    const action = (name, mode, pack) => ({
       name,
       clear: true,
       onclick() {
-        showUpdater(lib, game2, _status, mobile, info.version, mode);
+        if (running || document.getElementById("hhwj-update")) return false;
+        running = true;
+        showUpdater(lib, game2, _status, mobile, info.version, mode, pack, this).finally(() => {
+          running = false;
+        });
+        return false;
       }
     });
+    const config = {
+      update_self: action("一键更新自身", "self"),
+      update_packs: action("全部检查更新", "all"),
+      pack_heading: { name: "<b>分包检查更新</b>", clear: true, nopointer: true, onclick() {
+        return false;
+      } }
+    };
+    for (const pack of packs) config["update_" + pack] = action(pack, "single", pack);
     return {
       name: "hh武将",
       editable: false,
@@ -494,11 +508,7 @@
       },
       precontent() {
       },
-      config: {
-        update_self: action("一键更新自身", "self"),
-        update_pack: action("分包检查更新", "single"),
-        update_packs: action("全部检查更新", "all")
-      }
+      config
     };
   }
   function describe(error) {
@@ -507,111 +517,128 @@
     if (reason?.code === 10) return "存储空间不足。";
     return "文件操作失败，请检查游戏目录的读写权限和可用空间。";
   }
-  function showUpdater(lib, game2, _status, mobile, version, mode) {
-    if (document.getElementById("hhwj-update")) return;
-    if (!document.getElementById("hhwj-style")) {
-      const style = document.createElement(mobile ? "style" : "link");
-      style.id = "hhwj-style";
-      if (mobile) style.textContent = mobile.css;
-      else {
-        style.rel = "stylesheet";
-        style.href = lib.assetURL + "extension/hh武将/update.css";
-      }
-      document.head.appendChild(style);
+  function ensureStyle(lib, mobile) {
+    if (document.getElementById("hhwj-style")) return;
+    const style = document.createElement(mobile ? "style" : "link");
+    style.id = "hhwj-style";
+    if (mobile) style.textContent = mobile.css;
+    else {
+      style.rel = "stylesheet";
+      style.href = lib.assetURL + "extension/hh武将/update.css";
     }
-    const panel = document.createElement("dialog");
-    panel.id = "hhwj-update";
-    panel.setAttribute("aria-labelledby", "hhwj-title");
-    panel.innerHTML = '<h2 id="hhwj-title"></h2><div class="hhwj-packs" hidden></div><p role="status"></p><progress hidden></progress><footer></footer>';
-    document.body.appendChild(panel);
-    const title = panel.querySelector("h2");
-    const choices = panel.querySelector(".hhwj-packs");
-    const status = panel.querySelector("p");
-    const bar = panel.querySelector("progress");
-    const actions = panel.querySelector("footer");
-    const paused = _status.paused2;
+    document.head.appendChild(style);
+  }
+  async function showUpdater(lib, game2, _status, mobile, version, mode, pack, row) {
+    ensureStyle(lib, mobile);
+    const self = mode === "self";
+    const label = self ? "hh武将" : pack || packs.length + " 个武将包";
     const controller = new AbortController();
-    const button = (label, action, parent = actions) => {
+    const panel = document.createElement(pack ? "span" : "dialog");
+    const status = document.createElement(pack ? "span" : "p");
+    status.setAttribute("role", "status");
+    const actions = document.createElement(pack ? "span" : "footer");
+    const bar = document.createElement("progress");
+    bar.hidden = true;
+    const button = (text, action) => {
       const node = document.createElement("button");
       node.type = "button";
-      node.textContent = label;
-      node.onclick = action;
-      parent.appendChild(node);
+      node.textContent = text;
+      let pressed = false;
+      node.onpointerdown = () => {
+        pressed = true;
+      };
+      node.onpointercancel = () => {
+        pressed = false;
+      };
+      node.onclick = (event) => {
+        if (event.detail && !pressed) return;
+        pressed = false;
+        action();
+      };
+      actions.appendChild(node);
       return node;
     };
-    const close = () => panel.close();
-    let cancel;
-    panel.addEventListener("cancel", (event) => {
-      if (cancel?.isConnected) {
-        event.preventDefault();
-        if (!cancel.disabled) cancel.click();
-      }
+    const close = () => pack ? panel.remove() : panel.close();
+    const cancel = button("取消", () => {
+      controller.abort();
+      cancel.disabled = true;
+      status.textContent = "正在取消…";
     });
-    panel.addEventListener("close", () => {
-      panel.remove();
-      if (!paused) game2.resume2?.();
-    });
-    panel.showModal();
-    if (!paused) game2.pause2?.();
-    if (mode === "single") {
-      title.textContent = "选择要更新的武将包";
-      status.hidden = true;
-      choices.hidden = false;
-      for (const pack of packs) button(pack, () => run(pack), choices);
-      button("取消", close);
-    } else run();
-    async function run(pack) {
-      if (cancel) return;
-      const self = mode === "self";
-      const label = self ? "hh武将" : pack || packs.length + " 个武将包";
+    status.textContent = "正在检查更新…";
+    if (pack) {
+      row.querySelector(".hhwj-inline")?.remove();
+      panel.className = "hhwj-inline";
+      panel.addEventListener("touchend", (event) => event.stopPropagation());
+      panel.addEventListener("click", (event) => event.stopPropagation());
+      panel.append(status, actions);
+      row.appendChild(panel);
+    } else {
+      const paused = _status.paused2;
+      panel.id = "hhwj-update";
+      const title = document.createElement("h2");
+      title.id = "hhwj-title";
       title.textContent = self ? "hh武将 · " + version : label;
-      choices.hidden = true;
-      status.hidden = false;
-      status.textContent = "正在检查更新…";
-      actions.replaceChildren();
-      cancel = button("取消", () => {
-        controller.abort();
-        cancel.disabled = true;
-        status.textContent = "正在取消…";
+      panel.setAttribute("aria-labelledby", title.id);
+      panel.append(title, status, bar, actions);
+      document.body.appendChild(panel);
+      panel.addEventListener("cancel", (event) => {
+        if (cancel.isConnected) {
+          event.preventDefault();
+          if (!cancel.disabled) cancel.click();
+        }
       });
-      try {
-        const install2 = self ? updateSelf : update;
-        const result = await install2(createFiles(game2, lib), {
-          pack,
-          mobile: !!mobile,
-          signal: controller.signal,
-          progress(phase, done, total, path) {
-            if (phase === "安装") cancel.disabled = true;
-            if (!total || controller.signal.aborted) return;
-            bar.hidden = false;
-            bar.max = total;
-            bar.value = done;
-            status.textContent = "正在" + phase + " " + done + "/" + total + "\n" + path;
+      panel.addEventListener("close", () => {
+        panel.remove();
+        if (!paused) game2.resume2?.();
+      });
+      panel.showModal();
+      if (!paused) game2.pause2?.();
+    }
+    try {
+      const install2 = self ? updateSelf : update;
+      const result = await install2(createFiles(game2, lib), {
+        pack,
+        mobile: !!mobile,
+        signal: controller.signal,
+        progress(phase, done, total, path) {
+          if (phase === "安装") cancel.disabled = true;
+          if (!total || controller.signal.aborted) return;
+          const count = "正在" + phase + " " + done + "/" + total;
+          if (pack) {
+            status.textContent = count;
+            return;
           }
-        });
-        const added = self ? 0 : await registerPacks(lib, game2, pack);
-        actions.replaceChildren();
-        if (result.count) {
-          status.textContent = "已更新 " + (self || pack ? label : result.packs + " 个武将包") + "，共 " + result.count + " 个文件。";
-        } else status.textContent = label + "已是最新版本。";
+          bar.hidden = false;
+          bar.max = total;
+          bar.value = done;
+          status.textContent = count + "\n" + path;
+        }
+      });
+      const added = self ? 0 : await registerPacks(lib, game2, pack);
+      actions.replaceChildren();
+      if (pack) {
+        status.textContent = result.count ? "已更新 " + result.count + " 个文件" : "已是最新";
+        if (added) status.textContent += "，已导入";
+      } else {
+        status.textContent = result.count ? "已更新 " + (self ? label : result.packs + " 个武将包") + "，共 " + result.count + " 个文件。" : label + "已是最新版本。";
         if (added) status.textContent += "\n新导入 " + added + " 个包，可在扩展菜单中开启。";
-        if (result.count || added) {
-          status.textContent += "\n重启游戏后生效。";
-          button("重启游戏", () => game2.reload());
-          button("稍后", close);
-        } else button("关闭", close);
-      } catch (error) {
-        actions.replaceChildren();
-        status.textContent = describe(error);
-        button("关闭", close);
-      } finally {
-        bar.hidden = true;
       }
+      if (result.count || added) {
+        if (!pack) status.textContent += "\n重启游戏后生效。";
+        button("重启游戏", () => game2.reload());
+        button("稍后", close);
+      } else if (!pack) button("关闭", close);
+    } catch (error) {
+      actions.replaceChildren();
+      status.textContent = describe(error);
+      button("关闭", close);
+    } finally {
+      bar.hidden = true;
     }
   }
 
   // apps/core/extension/hh武将/mobile-entry.js
   game.import("extension", async function(lib, game2, ui, get, ai, _status) {
-    return createExtension(lib, game2, _status, { "info": { "name": "hh武将", "version": "1.1.0", "author": "jinyan438", "diskURL": "https://github.com/jinyan438/hhwujiang", "intro": "可更新 hh武将 自身，或按单包、全部更新 22 个武将包，保留各包开关。", "nopack": true }, "css": "#hhwj-update {\n	position: fixed;\n	inset: 0;\n	margin: auto;\n	width: min(23rem, 86vw);\n	max-height: 90vh;\n	overflow: auto;\n	padding: 1.5rem;\n	box-sizing: border-box;\n	border: 1px solid #b49763;\n	border-radius: 10px;\n	color: #fff4db;\n	background: #29241f;\n	text-align: center;\n	font: 16px/1.55 system-ui, sans-serif;\n	text-shadow: none;\n	box-shadow: 0 12px 50px #0009;\n}\n#hhwj-update::backdrop { background: #09070699; }\n#hhwj-update h2 { margin: 0; font-size: 22px; color: #fad999; }\n#hhwj-update p { white-space: pre-line; overflow-wrap: anywhere; margin: 1rem 0; }\n#hhwj-update progress { width: 100%; accent-color: #efc275; }\n#hhwj-update footer { display: flex; gap: 12px; justify-content: center; margin-top: 1.1rem; }\n#hhwj-update button {\n	padding: 0.4em 1.3em;\n	border: 1px solid #bc995c;\n	border-radius: 6px;\n	background: #604528;\n	cursor: pointer;\n	color: inherit;\n	font: inherit;\n}\n#hhwj-update button:enabled:hover { background: #805a30; }\n#hhwj-update button:disabled { opacity: 0.55; cursor: wait; }\n#hhwj-update [hidden] { display: none; }\n#hhwj-update:has(.hhwj-packs:not([hidden])) { width: min(40rem, 90vw); }\n#hhwj-update .hhwj-packs:not([hidden]) {\n	display: grid;\n	grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));\n	gap: 0.5rem;\n	margin-top: 1rem;\n	max-height: 55vh;\n	overflow-y: auto;\n	overscroll-behavior: contain;\n}\n#hhwj-update .hhwj-packs button {\n	padding: 0.5em 0.2em;\n	min-height: 2.6rem;\n	font-size: 1rem;\n	line-height: 1.2;\n}\n#hhwj-update button:focus-visible { outline: 2px solid #ffe0a1; outline-offset: -3px; }\n@media (max-height: 440px) {\n	#hhwj-update { padding: 0.75rem 1rem; }\n	#hhwj-update .hhwj-packs:not([hidden]), #hhwj-update footer { margin-top: 0.65rem; }\n}\n" });
+    return createExtension(lib, game2, _status, { "info": { "name": "hh武将", "version": "1.1.1", "author": "jinyan438", "diskURL": "https://github.com/jinyan438/hhwujiang", "intro": "可更新 hh武将 自身，或按单包、全部更新 22 个武将包，保留各包开关。", "nopack": true }, "css": '#hhwj-update {\n	position: fixed;\n	inset: 0;\n	margin: auto;\n	width: min(23rem, 86vw);\n	max-height: 90vh;\n	overflow: auto;\n	padding: 1.5rem;\n	box-sizing: border-box;\n	border: 1px solid #b49763;\n	border-radius: 10px;\n	color: #fff4db;\n	background: #29241f;\n	text-align: center;\n	font: 16px/1.55 system-ui, sans-serif;\n	text-shadow: none;\n	box-shadow: 0 12px 50px #0009;\n}\n#hhwj-update::backdrop { background: #09070699; }\n#hhwj-update h2 { margin: 0; font-size: 22px; color: #fad999; }\n#hhwj-update p { white-space: pre-line; overflow-wrap: anywhere; margin: 1rem 0; }\n#hhwj-update progress { width: 100%; accent-color: #efc275; }\n#hhwj-update footer { display: flex; gap: 12px; justify-content: center; margin-top: 1.1rem; }\n#hhwj-update button,\n.hhwj-inline button {\n	padding: 0.4em 1.3em;\n	border: 1px solid #bc995c;\n	border-radius: 6px;\n	background: #604528;\n	cursor: pointer;\n	color: inherit;\n	font: inherit;\n}\n#hhwj-update button:enabled:hover, .hhwj-inline button:enabled:hover { background: #805a30; }\n#hhwj-update button:disabled, .hhwj-inline button:disabled { opacity: 0.55; cursor: wait; }\n#hhwj-update [hidden] { display: none; }\n.config > .hhwj-inline {\n	display: inline-flex;\n	flex-wrap: wrap;\n	align-items: center;\n	vertical-align: middle;\n	gap: 0.5em;\n	margin-left: 0.8em;\n	max-width: calc(100% - 1em);\n	font-size: 0.9em;\n	color: #fad999;\n}\n.hhwj-inline [role="status"] {\n	white-space: pre-line;\n	overflow-wrap: anywhere;\n	min-width: 0;\n}\n.hhwj-inline button { padding: 0.1em 0.6em; margin-right: 0.35em; line-height: 1.45; }\n#hhwj-update button:focus-visible, .hhwj-inline button:focus-visible { outline: 2px solid #ffe0a1; outline-offset: -3px; }\n@media (max-height: 440px) {\n	#hhwj-update { padding: 0.75rem 1rem; }\n	#hhwj-update footer { margin-top: 0.65rem; }\n}\n' });
   });
 })();

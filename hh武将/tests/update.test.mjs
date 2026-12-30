@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { packs, managed, latest, download, blobId, sizeLimit, selfFiles, mobileScript } from '../remote.js';
 import { createFiles, state, journal, pending, cache } from '../files.js';
 import { recover, update, updateSelf, registerPacks } from '../update.js';
+import createExtension from '../ui.js';
 
 const bytes = data => new TextEncoder().encode(data);
 const json = value => bytes(JSON.stringify(value));
@@ -13,6 +14,20 @@ const commit = '9'.repeat(40);
 const blob = bytes('new extension');
 const id = await blobId(blob);
 const entries = packs.map(name => [name + '/extension.js', blob]);
+
+test('游戏菜单直接列出全部 22 个包，自身和全部更新保留在顶部', async () => {
+	const { config } = await createExtension({}, {}, { importingExtension: true }, { info: { version: '1.1.1' } });
+	const rows = Object.values(config);
+	assert.equal(rows[0].name, '一键更新自身');
+	assert.equal(rows[1].name, '全部检查更新');
+	assert.equal(rows[2].nopointer, true);
+	assert.equal(config.update_pack, undefined);
+	assert.deepEqual(rows.slice(3).map(row => row.name), packs);
+	for (const row of rows.slice(3)) {
+		assert.equal(row.clear, true);
+		assert.equal(typeof row.onclick, 'function');
+	}
+});
 
 function storage() {
 	const data = new Map(entries);
